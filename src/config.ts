@@ -1,35 +1,26 @@
-// src/config.ts
 import { join } from "node:path";
 
-function intEnv(name: string, fallback: number): number {
-  const n = Number(process.env[name]);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
-}
+export const CONFIG = {
+  PORT: Number(process.env.PORT ?? 3000),
+  HTTPS_PORT: Number(process.env.HTTPS_PORT ?? 3443),
+  HOST: process.env.HOST ?? "0.0.0.0",
+  TLS_CERT_PATH: process.env.TLS_CERT_PATH ?? join(process.cwd(), "certs", "cert.pem"),
+  TLS_KEY_PATH: process.env.TLS_KEY_PATH ?? join(process.cwd(), "certs", "key.pem"),
+  TLS_ONLY: process.env.TLS_ONLY === "true",
 
-function secretEnv(name: string): string {
-  const val = process.env[name]?.trim();
-  if (val && val.length >= 16) return val;
-  return (
-    crypto.randomUUID().replace(/-/g, "") +
-    crypto.randomUUID().replace(/-/g, "")
-  );
-}
+  DATA_DIR: process.env.DATA_DIR ?? join(process.cwd(), "data"),
+  DB_PATH: process.env.DB_PATH ?? join(process.cwd(), "data", "aegis.db"),
+  UPLOADS_DIR: process.env.UPLOADS_DIR ?? join(process.cwd(), "data", "uploads"),
+  PUBLIC_DIR: join(process.cwd(), "public"),
 
-export const config = {
-  port: intEnv("PORT", 3000),
-  debug: process.env.DEBUG === "1",
-  appSecret: secretEnv("APP_SECRET"),
-  tokenTtlSeconds: intEnv("TOKEN_TTL_SECONDS", 60 * 60 * 24 * 7),
-  roomInactiveSeconds: intEnv("ROOM_INACTIVE_SECONDS", 60 * 60 * 24),
-  maxFileSize: intEnv("MAX_FILE_SIZE_MB", 100) * 1024 * 1024,
-  maxChunkSize: intEnv("MAX_CHUNK_SIZE_MB", 10) * 1024 * 1024,
-  maxMessageLength: intEnv("MAX_MESSAGE_LENGTH", 5000),
-  maxUsernameLength: intEnv("MAX_USERNAME_LENGTH", 30),
-  maxReactionsPerMsg: intEnv("MAX_REACTIONS_PER_MSG", 12),
-  maxRoomLength: 8,
-  maxFileIdLength: 100,
-  maxFileNameLength: 255,
-  dataDir: join(import.meta.dir, "..", "data"),
-  uploadDir: join(import.meta.dir, "..", "data", "uploads"),
-  publicDir: join(import.meta.dir, "..", "public"),
+  // Security & limits
+  SESSION_TTL_MS: 1000 * 60 * 60 * 24 * 7, // 7 days
+  WS_TICKET_TTL_MS: 1000 * 30, // 30 seconds single-use
+  MAX_JSON_BODY_BYTES: 1024 * 512, // 512 KB max for JSON requests
+  MAX_FILE_BYTES: 15 * 1024 * 1024, // 15 MB max encrypted upload
+  MAX_WS_PAYLOAD_BYTES: 64 * 1024, // 64 KB max WS frame
+  MAX_CIPHERTEXT_CHARS: 64_000,
+  MAX_ROOM_USERS_CAP: 500,
+  GLOBAL_ROOM_MAX_USERS: 1000,
+  GLOBAL_ROOM_ID: "global",
 } as const;

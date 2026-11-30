@@ -1,16 +1,22 @@
 {
-  "name": "batelnagogram",
-  "module": "index.ts",
-  "type": "module",
+  "name": "ams-chat",
+  "version": "1.0.0",
   "private": true,
-  "devDependencies": {
-    "@types/bun": "latest"
-  },
+  "type": "module",
   "scripts": {
-    "dev": "bun --watch src/server.ts",
-    "start": "bun run src/server.ts"
+      "start": "bun run src/server.ts",
+      "start:https": "TLS_ONLY=true bun run src/server.ts",
+      "dev": "bun --watch run src/server.ts",
+      "gen-cert": "bun run scripts/gen-cert.ts",
+      "test": "bun test"
+    },
+  "devDependencies": {
+    "bun-types": "latest"
   },
-  "peerDependencies": {
-    "typescript": "^7"
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "^7.3.1",
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0"
   }
 }

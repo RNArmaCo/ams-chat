@@ -1,494 +1,297 @@
-<!doctype html>
-<html lang="fa" dir="rtl">
-    <head>
-        <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title data-i18n="pageTitle">BatelNagogram — پیام‌رسان امن گروهی</title>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#123524" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AMS Chat" />
+  <title>AMS Chat · Encrypted Messaging</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Auth Screen -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo"><i class="fa-solid fa-shield-halved"></i></div>
+        <div>
+          <h1>AMS Chat</h1>
+          <p>Zero-knowledge encrypted rooms, DMs &amp; file transfer</p>
+        </div>
+      </div>
 
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-        <link
-            rel="stylesheet"
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Vazirmatn:wght@400;500;700;800&display=swap"
-        />
-        <link rel="stylesheet" href="style.css" />
-    </head>
+      <div class="cipher-strip">
+        <span>ECDH-P256</span>
+        <span>/</span>
+        <span>HKDF-SHA256</span>
+        <span>/</span>
+        <span>AES-256-GCM</span>
+        <span>/</span>
+        <span>ECDSA-P256</span>
+      </div>
 
-    <body>
-        <header class="header">
-            <div class="header-left">
-                <div class="logo-badge" aria-hidden="true">
-                    <span>BN</span>
-                </div>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-auth-tab="signup">Create Anonymous ID</button>
+        <button type="button" class="auth-tab" data-auth-tab="signin">Sign In with Token</button>
+      </div>
 
-                <div class="room-block">
-                    <div class="room-title" id="roomTitle">BatelNagogram</div>
-                    <div class="room-subtitle">
-                        <span
-                            id="roomIdDisplay"
-                            class="mono"
-                            data-i18n-title="clickCopyLink"
-                            >---</span
-                        >
-                        <span
-                            id="roomEpochBadge"
-                            class="epoch-badge mono"
-                        ></span>
-                        <span id="roomLockState"></span>
-                        <span class="secure-indicator">
-                            <span class="dot"></span>
-                            <span data-i18n="secureConn">ارتباط امن</span>
-                        </span>
-                    </div>
-                </div>
-            </div>
+      <div id="auth-error" class="auth-error hidden"></div>
 
-            <div class="header-actions">
-                <button
-                    class="icon-btn"
-                    id="langSwitchBtn"
-                    type="button"
-                    title="EN / FA"
-                >
-                    EN
-                </button>
-                <button
-                    class="icon-btn"
-                    id="dmDrawerBtn"
-                    type="button"
-                    data-i18n-title="privateMessages"
-                    hidden
-                >
-                    ✉
-                </button>
-                <button
-                    class="icon-btn"
-                    id="switchRoomBtn"
-                    type="button"
-                    data-i18n-title="switchRoom"
-                    hidden
-                >
-                    ⇄
-                </button>
-                <button
-                    class="icon-btn"
-                    id="copyLinkBtn"
-                    type="button"
-                    data-i18n-title="copyLink"
-                >
-                    🔗
-                </button>
-                <button
-                    class="icon-btn"
-                    id="roomSettingsBtn"
-                    type="button"
-                    data-i18n-title="roomSettings"
-                >
-                    ⚙
-                </button>
-                <button
-                    class="icon-btn"
-                    id="logoutBtn"
-                    type="button"
-                    data-i18n-title="logout"
-                    hidden
-                >
-                    ⎋
-                </button>
-            </div>
-        </header>
+      <form id="signup-form" class="auth-form">
+        <label class="field">
+          <span>Nickname</span>
+          <input
+            id="signup-nickname"
+            class="input"
+            type="text"
+            placeholder="e.g. cipher_fox"
+            autocomplete="off"
+            minlength="2"
+            maxlength="24"
+            required
+          />
+          <small>2–24 characters (letters, numbers, _ . -). No email or phone required.</small>
+        </label>
+        <button id="signup-submit" type="submit" class="btn btn-primary btn-block">
+          <i class="fa-solid fa-key"></i>
+          <span>Generate Anonymous Token &amp; Sign Up</span>
+        </button>
+      </form>
 
-        <section class="users-bar">
-            <div class="users-bar-title">
-                <span data-i18n="activeUsers">کاربران فعال</span>
-            </div>
-            <div class="users-list" id="activeUsersList">
-                <span class="user-pill muted" data-i18n="loading"
-                    >در حال بارگذاری...</span
-                >
-            </div>
-            <div class="typing-indicator" id="typingIndicator"></div>
-        </section>
+      <form id="signin-form" class="auth-form hidden">
+        <label class="field">
+          <span>Anonymous Access Token</span>
+          <textarea
+            id="signin-token"
+            class="input mono"
+            rows="3"
+            placeholder="anon_v1.<tokenId>.<secret>"
+            required
+          ></textarea>
+          <small>Your token derives your auth proof &amp; locally decrypts your private E2EE key vault.</small>
+        </label>
+        <button id="signin-submit" type="submit" class="btn btn-primary btn-block">
+          <i class="fa-solid fa-unlock-keyhole"></i>
+          <span>Decrypt Vault &amp; Sign In</span>
+        </button>
+      </form>
+    </div>
+  </section>
 
-        <main class="chat-container" id="chatContainer">
-            <div class="empty-chat" id="emptyHint" data-i18n="emptyChat">
-                هنوز پیامی نیست. شروع کنید!
-            </div>
-        </main>
+  <!-- One-time Token Reveal Modal -->
+  <div id="token-reveal-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-key"></i> Save Your Anonymous Access Token</h3>
+      </div>
+      <div class="modal-body modal-stack">
+        <p class="warn-callout">
+          This 256-bit token is your <strong>only</strong> login credential and key-vault decryption secret.
+          The server never stores it in plaintext and cannot recover it if lost.
+        </p>
+        <div class="token-box-wrap">
+          <label>Anonymous Token</label>
+          <div id="generated-token-display" class="token-code mono"></div>
+        </div>
+        <div class="kv-line">
+          <span>Public Key Fingerprint</span>
+          <code id="token-fingerprint-display" class="mono"></code>
+        </div>
+        <div class="row-gap">
+          <button id="copy-token-btn" type="button" class="btn btn-ghost">
+            <i class="fa-regular fa-copy"></i> Copy Token
+          </button>
+          <button id="download-token-btn" type="button" class="btn btn-ghost">
+            <i class="fa-solid fa-download"></i> Download Backup (.txt)
+          </button>
+        </div>
+        <label class="checkbox-row">
+          <input id="token-saved-check" type="checkbox" />
+          <span>I have securely saved my anonymous access token</span>
+        </label>
+        <button id="enter-chat-btn" type="button" class="btn btn-primary btn-block" disabled>
+          <i class="fa-solid fa-arrow-right-to-bracket"></i> Enter AMS Chat
+        </button>
+      </div>
+    </div>
+  </div>
 
-        <footer class="input-area">
-            <div class="reply-preview" id="replyPreview">
-                <span id="replyText"></span>
-                <button
-                    class="cancel-reply"
-                    id="cancelReply"
-                    type="button"
-                    data-i18n-title="cancelReply"
-                >
-                    ✕
-                </button>
-            </div>
+  <!-- Main Chat App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <div id="mobile-overlay" class="mobile-overlay"></div>
 
-            <div class="input-row">
-                <input type="file" id="fileInput" multiple />
-
-                <button
-                    class="btn"
-                    id="fileBtn"
-                    type="button"
-                    data-i18n-title="sendFile"
-                    disabled
-                >
-                    📎
-                </button>
-
-                <div class="composer">
-                    <textarea
-                        id="msgInput"
-                        rows="1"
-                        data-i18n-placeholder="waitingSecure"
-                        disabled
-                    ></textarea>
-                </div>
-
-                <button
-                    class="btn"
-                    id="sendBtn"
-                    type="button"
-                    disabled
-                    data-i18n-title="send"
-                >
-                    ➤
-                </button>
-            </div>
-        </footer>
-
-        <div class="toast-wrap" id="toastWrap"></div>
-
-        <!-- Account auth modal: unique username + login token -->
-        <div class="overlay show" id="authModal">
-            <div class="modal">
-                <div class="modal-header">
-                    <div class="modal-title" data-i18n="authTitle">
-                        ورود / ثبت‌نام در BatelNagogram
-                    </div>
-                </div>
-
-                <div class="modal-body">
-                    <div class="mode-switch">
-                        <button
-                            type="button"
-                            class="ghost-btn action-btn active-mode"
-                            id="modeLoginBtn"
-                            data-i18n="loginTab"
-                        >
-                            ورود با توکن
-                        </button>
-                        <button
-                            type="button"
-                            class="ghost-btn action-btn"
-                            id="modeRegisterBtn"
-                            data-i18n="registerTab"
-                        >
-                            ثبت‌نام یکتا
-                        </button>
-                    </div>
-
-                    <div class="field">
-                        <label class="label" data-i18n="usernameLabel"
-                            >نام کاربری یکتا</label
-                        >
-                        <input
-                            type="text"
-                            class="input"
-                            id="authUsernameInput"
-                            maxlength="30"
-                            data-i18n-placeholder="usernamePlaceholder"
-                        />
-                    </div>
-
-                    <div class="field" id="authTokenField">
-                        <label class="label" data-i18n="tokenLabel"
-                            >توکن ورود</label
-                        >
-                        <input
-                            type="password"
-                            class="input mono"
-                            id="authTokenInput"
-                            data-i18n-placeholder="tokenPlaceholder"
-                        />
-                    </div>
-
-                    <div class="hint" data-i18n="noPiiHint">
-                        هیچ ایمیل، شماره یا اطلاعات هویتی ذخیره نمی‌شود. در
-                        ثبت‌نام فقط یک توکن اختصاصی دریافت می‌کنید.
-                    </div>
-
-                    <div
-                        class="warning-box"
-                        id="authWarning"
-                        style="display: none"
-                    ></div>
-
-                    <div
-                        class="token-reveal"
-                        id="tokenRevealBox"
-                        style="display: none"
-                    >
-                        <div class="label" data-i18n="saveTokenLabel">
-                            توکن شما (فقط یک‌بار نمایش داده می‌شود):
-                        </div>
-                        <div
-                            class="status-line mono"
-                            id="newTokenDisplay"
-                        ></div>
-                    </div>
-                </div>
-
-                <div class="modal-footer">
-                    <button
-                        class="primary-btn action-btn"
-                        id="authSubmitBtn"
-                        type="button"
-                        data-i18n="loginBtn"
-                    >
-                        ورود
-                    </button>
-                    <button
-                        class="primary-btn action-btn"
-                        id="tokenContinueBtn"
-                        type="button"
-                        style="display: none"
-                        data-i18n="continueBtn"
-                    >
-                        ادامه
-                    </button>
-                </div>
-            </div>
+    <!-- Left Sidebar -->
+    <aside id="left-sidebar" class="left-sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <span class="brand-mini"><i class="fa-solid fa-shield-halved"></i> AMS Chat</span>
+          <div class="conn-meta">
+            <span id="ws-status-pill" class="status-pill offline">Connecting…</span>
+            <span id="ws-latency" class="latency-tag mono">-- ms</span>
+            <button id="sidebar-close-btn" class="icon-btn-sm mobile-only" title="Close Menu">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
         </div>
 
-        <!-- Join / create room modal -->
-        <div class="overlay" id="joinModal">
-            <div class="modal">
-                <div class="modal-header">
-                    <div class="modal-title" data-i18n="joinCreateTitle">
-                        ورود / ایجاد اتاق
-                    </div>
-                </div>
+        <div class="identity-bar">
+          <div id="my-identity-card" class="my-identity-card"></div>
+          <div class="identity-btns">
+            <button id="install-pwa-btn" class="icon-btn hidden" title="Install AMS Chat App">
+              <i class="fa-solid fa-download"></i>
+            </button>
+            <button id="notif-btn" class="icon-btn" title="Enable Notifications">
+              <i class="fa-regular fa-bell-slash"></i>
+            </button>
+            <button id="privacy-settings-btn" class="icon-btn" title="Privacy Settings &amp; Blocked Users">
+              <i class="fa-solid fa-user-shield"></i>
+            </button>
+            <button id="my-security-btn" class="icon-btn" title="Identity &amp; Token">
+              <i class="fa-solid fa-key"></i>
+            </button>
+            <button id="signout-btn" class="icon-btn" title="Sign Out">
+              <i class="fa-solid fa-power-off"></i>
+            </button>
+          </div>
+        </div>
+      </div>
 
-                <div class="modal-body">
-                    <div
-                        class="status-line"
-                        id="joinRoomSummary"
-                        data-i18n="checkingRoom"
-                    >
-                        در حال بررسی اتاق...
-                    </div>
-
-                    <div class="field">
-                        <label class="label" data-i18n="roomCodeOrLinkLabel"
-                            >کد ۸ رقمی هگز یا لینک دعوت</label
-                        >
-                        <input
-                            type="text"
-                            class="input mono"
-                            id="joinRoomTargetInput"
-                            placeholder="a1b2c3d4 یا https://...?room=a1b2c3d4"
-                        />
-                    </div>
-
-                    <div class="field" id="roomNameField">
-                        <label class="label" data-i18n="roomNameLabel"
-                            >نام اتاق</label
-                        >
-                        <input
-                            type="text"
-                            class="input"
-                            id="joinRoomNameInput"
-                            maxlength="100"
-                            data-i18n-placeholder="roomNamePlaceholder"
-                        />
-                    </div>
-
-                    <div class="field" id="roomPasswordField">
-                        <label class="label" data-i18n="roomPasswordLabel"
-                            >رمز اتاق</label
-                        >
-                        <input
-                            type="password"
-                            class="input"
-                            id="joinPasswordInput"
-                            maxlength="200"
-                            data-i18n-placeholder="optionalPlaceholder"
-                        />
-                    </div>
-
-                    <div class="hint" id="joinHint" data-i18n="joinHintText">
-                        با ورود هر کاربر جدید، دوره رمزنگاری اتاق به‌روز می‌شود
-                        تا کاربران جدید نتوانند پیام‌های قدیمی‌تر را رمزگشایی
-                        کنند.
-                    </div>
-
-                    <div
-                        class="warning-box"
-                        id="joinWarning"
-                        style="display: none"
-                    ></div>
-                </div>
-
-                <div class="modal-footer">
-                    <button
-                        class="ghost-btn action-btn"
-                        id="generateRoomBtn"
-                        type="button"
-                        data-i18n="randomRoomBtn"
-                    >
-                        کد تصادفی
-                    </button>
-                    <button
-                        class="primary-btn action-btn"
-                        id="joinSubmitBtn"
-                        type="button"
-                        data-i18n="continueBtn"
-                    >
-                        ادامه
-                    </button>
-                </div>
+      <div class="sidebar-scroll">
+        <div class="nav-section">
+          <div class="nav-section-head">
+            <span>Rooms &amp; Global</span>
+            <div class="nav-head-actions">
+              <button id="join-fp-btn" class="mini-btn" title="Join by Room FP or Invite Link">
+                <i class="fa-solid fa-fingerprint"></i> Join
+              </button>
+              <button id="browse-rooms-btn" class="mini-btn" title="Browse &amp; Join Rooms">
+                <i class="fa-regular fa-compass"></i> Browse
+              </button>
+              <button id="create-room-btn" class="mini-btn accent" title="Create New Room">
+                <i class="fa-solid fa-plus"></i> New
+              </button>
             </div>
+          </div>
+          <div id="room-list" class="nav-list"></div>
         </div>
 
-        <!-- Room settings modal -->
-        <div class="overlay" id="settingsModal">
-            <div class="modal">
-                <div class="modal-header">
-                    <div class="modal-title" data-i18n="roomSettings">
-                        تنظیمات اتاق
-                    </div>
-                    <button
-                        class="icon-btn"
-                        id="settingsCloseBtn"
-                        type="button"
-                    >
-                        ✕
-                    </button>
-                </div>
-
-                <div class="modal-body">
-                    <div class="status-line">
-                        <span data-i18n="roomIdLabel">شناسه اتاق:</span>
-                        <span class="mono" id="settingsRoomId"></span>
-                    </div>
-
-                    <div class="field">
-                        <label class="label" data-i18n="roomNameLabel"
-                            >نام اتاق</label
-                        >
-                        <input
-                            type="text"
-                            class="input"
-                            id="roomNameInput"
-                            maxlength="100"
-                            data-i18n-placeholder="roomNamePlaceholder"
-                        />
-                    </div>
-
-                    <div class="field">
-                        <label class="label" data-i18n="newRoomPassLabel"
-                            >رمز جدید اتاق</label
-                        >
-                        <input
-                            type="password"
-                            class="input"
-                            id="roomPasswordInput"
-                            maxlength="200"
-                            data-i18n-placeholder="optionalPlaceholder"
-                        />
-                    </div>
-
-                    <div class="hint" data-i18n="settingsHint">
-                        اگر رمز را خالی ذخیره کنید، رمز اتاق حذف می‌شود. فقط
-                        سازنده اتاق می‌تواند این تنظیمات را تغییر دهد.
-                    </div>
-
-                    <div
-                        class="warning-box"
-                        id="settingsWarning"
-                        style="display: none"
-                    ></div>
-                </div>
-
-                <div class="modal-footer">
-                    <button
-                        class="ghost-btn action-btn"
-                        id="settingsCancelBtn"
-                        type="button"
-                        data-i18n="closeBtn"
-                    >
-                        بستن
-                    </button>
-                    <button
-                        class="primary-btn action-btn"
-                        id="saveSettingsBtn"
-                        type="button"
-                        data-i18n="saveSettingsBtn"
-                    >
-                        ذخیره تنظیمات
-                    </button>
-                </div>
-            </div>
+        <div class="nav-section">
+          <div class="nav-section-head">
+            <span>Direct Messages</span>
+            <button id="new-dm-btn" class="mini-btn accent" title="Start DM">
+              <i class="fa-solid fa-plus"></i> DM
+            </button>
+          </div>
+          <div id="dm-list" class="nav-list"></div>
         </div>
 
-        <!-- Private Messages (ECDH P-256 + AES-256-GCM) modal -->
-        <div class="overlay" id="dmModal">
-            <div class="modal dm-modal">
-                <div class="modal-header">
-                    <div
-                        class="modal-title"
-                        id="dmModalTitle"
-                        data-i18n="privateMessages"
-                    >
-                        پیام‌های خصوصی
-                    </div>
-                    <button class="icon-btn" id="dmCloseBtn" type="button">
-                        ✕
-                    </button>
-                </div>
+        <div class="nav-section">
+          <div class="nav-section-head">
+            <span>Online Users</span>
+            <span id="global-online-count" class="count-pill">1</span>
+          </div>
+          <div id="sidebar-online-users" class="online-chips"></div>
+        </div>
+      </div>
+    </aside>
 
-                <div class="modal-body dm-body">
-                    <div class="dm-peers" id="dmPeersList"></div>
-
-                    <div class="dm-thread-wrap">
-                        <div class="dm-messages" id="dmMessagesLog">
-                            <div class="hint" data-i18n="selectPeerHint">
-                                یک کاربر را برای گفتگوی خصوصی رمزنگاری‌شده
-                                انتخاب کنید.
-                            </div>
-                        </div>
-                        <div
-                            class="typing-indicator"
-                            id="dmTypingIndicator"
-                        ></div>
-                        <div class="composer">
-                            <textarea
-                                id="dmInput"
-                                rows="1"
-                                data-i18n-placeholder="dmPlaceholder"
-                                disabled
-                            ></textarea>
-                            <button
-                                class="btn"
-                                id="dmSendBtn"
-                                type="button"
-                                disabled
-                            >
-                                ➤
-                            </button>
-                        </div>
-                    </div>
-                </div>
+    <!-- Center Chat Area -->
+    <main id="chat-main" class="chat-main">
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <button id="mobile-menu-btn" class="icon-btn mobile-only" title="Menu">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          <div>
+            <div class="chat-title-row">
+              <h2 id="chat-title">Global Lobby</h2>
+              <span id="epoch-badge" class="epoch-badge mono">Epoch #1</span>
             </div>
+            <div id="chat-subtitle" class="chat-subtitle">Loading channel…</div>
+          </div>
         </div>
 
-        <script type="module" src="app.js"></script>
-    </body>
+        <div class="chat-header-actions">
+          <button id="mute-scope-btn" class="btn btn-sm btn-ghost hidden" title="Mute / Unmute Notifications">
+            <i class="fa-regular fa-bell"></i> <span>Mute</span>
+          </button>
+          <button id="rotate-key-btn" class="btn btn-sm btn-ghost hidden" title="Rotate Room Key Now">
+            <i class="fa-solid fa-rotate"></i> <span>Rotate Key</span>
+          </button>
+          <button id="room-settings-btn" class="btn btn-sm btn-ghost hidden" title="Room Settings">
+            <i class="fa-solid fa-gear"></i> <span>Settings</span>
+          </button>
+          <button id="leave-room-btn" class="btn btn-sm btn-ghost hidden" title="Leave Room">
+            <i class="fa-solid fa-right-from-bracket"></i> <span>Leave</span>
+          </button>
+          <button id="toggle-info-btn" class="btn btn-sm btn-ghost" title="Toggle Info &amp; Online Panel">
+            <i class="fa-solid fa-users"></i> <span>Info</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="message-feed" class="message-feed"></div>
+
+      <div class="composer-wrap">
+        <div id="typing-indicator" class="typing-indicator"></div>
+        <div id="reply-bar" class="reply-bar hidden">
+          <span id="reply-bar-text"></span>
+          <button id="cancel-reply-btn" type="button" class="icon-btn-sm">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div class="composer-box">
+          <input id="file-input" type="file" class="hidden" />
+          <button id="attach-btn" type="button" class="icon-btn" title="Send E2EE Encrypted File (up to 15 MB)">
+            <i class="fa-solid fa-paperclip"></i>
+          </button>
+          <textarea
+            id="message-input"
+            rows="1"
+            placeholder="Write an end-to-end encrypted message… (drop a file to encrypt &amp; send)"
+          ></textarea>
+          <button id="send-btn" type="button" class="btn btn-primary">
+            <i class="fa-solid fa-paper-plane"></i> <span>Send</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Info & Telemetry Drawer -->
+    <aside id="right-drawer" class="right-drawer">
+      <div class="drawer-header">
+        <h3><i class="fa-solid fa-circle-info"></i> Channel &amp; Presence</h3>
+        <button id="drawer-close-btn" class="icon-btn-sm mobile-only" title="Close Info Panel">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="drawer-content" class="drawer-content"></div>
+    </aside>
+  </div>
+
+  <!-- Generic Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button id="modal-close-btn" type="button" class="icon-btn-sm">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
 </html>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#123524"/>
+  <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="#256446" stroke-width="10"/>
+  <path d="M256 84L116 144v108c0 92 59 175 140 202 81-27 140-110 140-202V144L256 84z" fill="#0b0f0d" stroke="#52b788" stroke-width="18" stroke-linejoin="round"/>
+  <text x="256" y="294" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="112" fill="#edf2ee" letter-spacing="-4">AMS</text>
+</svg>
