@@ -191,6 +191,20 @@ export class WsHub {
     });
   }
 
+  disconnectUser(userId: string): void {
+    const set = this.userSockets.get(userId);
+    if (set) {
+      for (const ws of set) {
+        try {
+          ws.close(1000, "Account deleted");
+        } catch {}
+      }
+      this.userSockets.delete(userId);
+      this.userMeta.delete(userId);
+    }
+    this.broadcastPresence();
+  }
+
   getUserConnectionInfo(userId: string): { online: boolean; connectedAt: number | null; lastActivity: number | null; connections: number } {
     const set = this.userSockets.get(userId);
     const meta = this.userMeta.get(userId);

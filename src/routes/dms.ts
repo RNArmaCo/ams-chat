@@ -1,5 +1,6 @@
 import type { Repo } from "../db/queries";
 import { rateLimiter } from "../security/rateLimit";
+import { dispatchWebPush } from "../security/webPush";
 import { parseJsonBody, validateBase64Field, validateUuid } from "../security/validation";
 import type { WsHub } from "../ws/hub";
 import { authenticateRequest, errorResponse, handleRouteError, jsonResponse } from "./helpers";
@@ -177,6 +178,16 @@ export async function handleDmRoutes(
 
       hub.sendToUser(peerId, { type: "dm:message", message: payload });
       hub.sendToUser(user.id, { type: "dm:message", message: payload });
+
+      if (!hub.isUserConnected(peerId) && !repo.isScopeMuted(peerId, "dm", dmId)) {
+        void dispatchWebPush(repo, [peerId], {
+          title: `${user.nickname} · Direct Message`,
+          body: msgType === "file" ? "Sent an encrypted file" : "New end-to-end encrypted direct message",
+          scopeType: "dm",
+          scopeId: dmId,
+          tag: `dm:${dmId}`,
+        });
+      }
 
       return jsonResponse({ message: payload }, 201);
     }

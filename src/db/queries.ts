@@ -276,6 +276,14 @@ export class Repo {
       .all(userId) as Array<{ scopeType: "room" | "dm"; scopeId: string }>;
   }
 
+  isScopeMuted(userId: string, scopeType: "room" | "dm", scopeId: string): boolean {
+    return Boolean(
+      this.db
+        .query("SELECT 1 FROM user_muted_scopes WHERE user_id = ? AND scope_type = ? AND scope_id = ?")
+        .get(userId, scopeType, scopeId)
+    );
+  }
+
   // Rooms & Membership
   getRoomById(roomId: string): RoomRow | null {
     return (this.db.query("SELECT * FROM rooms WHERE id = ?").get(roomId) as RoomRow | null) ?? null;
@@ -818,5 +826,161 @@ export class Repo {
         created_at: number;
       } | null) ?? null
     );
+  }
+
+  // App Settings & Web Push Subscriptions
+  getAppSetting(key: string): string | null {
+    const row = this.db.query("SELECT value FROM app_settings WHERE key = ?").get(key) as { value: string } | null;
+    return row?.value ?? null;
+  }
+
+  setAppSetting(key: string, value: string): void {
+    this.db.query("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").run(key, value);
+  }
+
+  upsertPushSubscription(sub: {
+    id: string;
+    userId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    now?: number;
+  }): void {
+    this.db
+      .query(
+        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`
+      )
+      .run(sub.id, sub.userId, sub.endpoint, sub.p256dh, sub.auth, sub.now ?? Date.now());
+  }
+
+  deletePushSubscription(userId: string, endpoint: string): boolean {
+    const res = this.db
+      .query("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?")
+      .run(userId, endpoint);
+    return res.changes > 0;
+  }
+
+  deletePushSubscriptionByEndpoint(endpoint: string): void {
+    this.db.query("DELETE FROM push_subscriptions WHERE endpoint = ?").run(endpoint);
+  }
+
+  listPushSubscriptionsForUsers(userIds: string[]): Array<{
+    id: string;
+    user_id: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+  }> {
+    if (userIds.length === 0) return [];
+    const placeholders = userIds.map(() => "?").join(",");
+    return this.db
+      .query(`SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${placeholders})`)
+      .all(...userIds) as Array<{
+      id: string;
+      user_id: string;
+      endpoint: string;
+      p256dh: string;
+      auth: string;
+    }>;
+  }
+
+  deleteUserAccount(
+    userId: string,
+    nickname: string
+  ): { affectedRotatingRoomIds: string[]; fileStorageNames: string[] } {
+    const affectedRotatingRoomIds: string[] = [];
+    const fileStorageNames: string[] = [];
+
+    const tx = this.db.transaction(() => {
+      // Collect files uploaded by user so we can clean them from disk
+      const uploaded = this.db
+        .query("SELECT storage_name FROM encrypted_files WHERE uploader_id = ?")
+        .all(userId) as Array<{ storage_name: string }>;
+      for (const f of uploaded) fileStorageNames.push(f.storage_name);
+
+      // Handle rooms user is a member of or owns
+      const memberships = this.db
+        .query(
+          `SELECT rm.room_id, r.is_global, r.owner_id, r.rotate_on_join, r.current_epoch
+           FROM room_members rm
+           JOIN rooms r ON r.id = rm.room_id
+           WHERE rm.user_id = ?`
+        )
+        .all(userId) as Array<{
+        room_id: string;
+        is_global: number;
+        owner_id: string | null;
+        rotate_on_join: number;
+        current_epoch: number;
+      }>;
+
+      const now = Date.now();
+      for (const m of memberships) {
+        this.db.query("DELETE FROM room_members WHERE room_id = ? AND user_id = ?").run(m.room_id, userId);
+
+        const remaining = this.db
+          .query("SELECT user_id FROM room_members WHERE room_id = ? ORDER BY joined_at ASC")
+          .all(m.room_id) as Array<{ user_id: string }>;
+
+        if (m.is_global === 0 && remaining.length === 0) {
+          // Delete empty custom room and its messages/files
+          const roomFiles = this.db
+            .query("SELECT storage_name FROM encrypted_files WHERE scope_type = 'room' AND scope_id = ?")
+            .all(m.room_id) as Array<{ storage_name: string }>;
+          for (const rf of roomFiles) fileStorageNames.push(rf.storage_name);
+          this.db.query("DELETE FROM encrypted_files WHERE scope_type = 'room' AND scope_id = ?").run(m.room_id);
+          this.db.query("DELETE FROM messages WHERE scope_type = 'room' AND scope_id = ?").run(m.room_id);
+          this.db.query("DELETE FROM rooms WHERE id = ?").run(m.room_id);
+        } else {
+          if (m.owner_id === userId && remaining.length > 0) {
+            const nextOwnerId = remaining[0].user_id;
+            this.db.query("UPDATE rooms SET owner_id = ? WHERE id = ?").run(nextOwnerId, m.room_id);
+            this.db
+              .query("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?")
+              .run(m.room_id, nextOwnerId);
+          }
+          if (remaining.length > 0 && m.rotate_on_join === 1) {
+            affectedRotatingRoomIds.push(m.room_id);
+          }
+          this.db
+            .query(
+              `INSERT INTO room_audit_logs (id, room_id, actor_user_id, actor_nickname, event_type, detail, epoch, created_at)
+               VALUES (?, ?, NULL, ?, 'account_deleted', ?, ?, ?)`
+            )
+            .run(
+              crypto.randomUUID(),
+              m.room_id,
+              nickname,
+              `${nickname} deleted their account`,
+              m.current_epoch,
+              now
+            );
+        }
+      }
+
+      // Clean DM files/messages belonging to DM threads the user is part of
+      const dmThreads = this.db
+        .query("SELECT id FROM dm_threads WHERE user_a_id = ? OR user_b_id = ?")
+        .all(userId, userId) as Array<{ id: string }>;
+      for (const dt of dmThreads) {
+        const dmFiles = this.db
+          .query("SELECT storage_name FROM encrypted_files WHERE scope_type = 'dm' AND scope_id = ?")
+          .all(dt.id) as Array<{ storage_name: string }>;
+        for (const df of dmFiles) fileStorageNames.push(df.storage_name);
+        this.db.query("DELETE FROM encrypted_files WHERE scope_type = 'dm' AND scope_id = ?").run(dt.id);
+        this.db.query("DELETE FROM messages WHERE scope_type = 'dm' AND scope_id = ?").run(dt.id);
+      }
+
+      // Delete user (cascades sessions, blocks, muted scopes, push subscriptions, dm_threads, etc.)
+      this.db.query("DELETE FROM users WHERE id = ?").run(userId);
+    });
+    tx();
+
+    return {
+      affectedRotatingRoomIds,
+      fileStorageNames: Array.from(new Set(fileStorageNames)),
+    };
   }
 }

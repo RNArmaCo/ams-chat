@@ -58,6 +58,15 @@ export function createApp(options: AppOptions = {}) {
     const url = new URL(req.url);
     const path = url.pathname;
     const isHttps = url.protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
+    const sendHsts = isHttps && tlsOnly;
+    const attachTlsHeaders = (headers: Headers) => {
+      if (sendHsts) {
+        headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+      } else if (isHttps && !tlsOnly) {
+        // Clear any previously cached HSTS so dual-mode HTTP (port 3000) isn't forced to HTTPS
+        headers.set("Strict-Transport-Security", "max-age=0");
+      }
+    };
 
     // WebSocket / WSS upgrade endpoint
     if (path === "/ws") {
@@ -91,8 +100,24 @@ export function createApp(options: AppOptions = {}) {
         maxFileBytes: CONFIG.MAX_FILE_BYTES,
         serverTime: Date.now(),
       });
-      if (isHttps) res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+      attachTlsHeaders(res.headers);
       return res;
+    }
+
+    // Download public Local Root CA certificate (never private keys) so Android/Desktop can trust self-signed HTTPS for PWA installation
+    if (path === "/ca.pem" && req.method === "GET") {
+      const caPath = resolve(join(process.cwd(), "certs", "ca.pem"));
+      const caFile = Bun.file(caPath);
+      if (!(await caFile.exists())) {
+        return errorResponse("CA certificate not found", 404);
+      }
+      const headers = new Headers({
+        "Content-Type": "application/x-pem-file",
+        "Content-Disposition": 'attachment; filename="ams-chat-ca.pem"',
+      });
+      applySecurityHeaders(headers, true, sendHsts);
+      attachTlsHeaders(headers);
+      return new Response(caFile, { status: 200, headers });
     }
 
     // API Routes
@@ -103,7 +128,7 @@ export function createApp(options: AppOptions = {}) {
         (await handleDmRoutes(req, path, repo, hub)) ??
         (await handleFileRoutes(req, path, repo, uploadsDir)) ??
         errorResponse("API endpoint not found", 404);
-      if (isHttps) res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+      attachTlsHeaders(res.headers);
       return res;
     }
 
@@ -135,7 +160,8 @@ export function createApp(options: AppOptions = {}) {
     const headers = new Headers({
       "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
     });
-    applySecurityHeaders(headers, true, isHttps);
+    applySecurityHeaders(headers, true, sendHsts);
+    attachTlsHeaders(headers);
     return new Response(file, { status: 200, headers });
   };
 

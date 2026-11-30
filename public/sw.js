@@ -1,4 +1,4 @@
-const CACHE_NAME = "ams-chat-v1";
+const CACHE_NAME = "ams-chat-v2";
 const SHELL_ASSETS = [
   "/",
   "/styles.css",
@@ -32,18 +32,63 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/ws") return;
+  if (url.pathname.startsWith("/api/") || url.pathname === "/ws" || url.pathname === "/ca.pem") return;
 
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        if (res.ok) {
+        if (res && res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        return new Response("Offline", { status: 503, statusText: "Service Unavailable" });
+      })
+  );
+});
+
+// Background Web Push handler — works even when all browser tabs are closed
+self.addEventListener("push", (event) => {
+  let data = {
+    title: "AMS Chat",
+    body: "New encrypted message",
+    scopeType: "room",
+    scopeId: "global",
+    tag: "ams-chat-msg",
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") {
+        data = { ...data, ...parsed };
+      }
+    } catch {
+      try {
+        data.body = event.data.text() || data.body;
+      } catch {}
+    }
+  }
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      const hasFocusedClient = clients.some((c) => c.visibilityState === "visible" && c.focused);
+      if (hasFocusedClient) return;
+      return self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        tag: data.tag || `${data.scopeType}:${data.scopeId}`,
+        renotify: true,
+        data: {
+          scopeType: data.scopeType,
+          scopeId: data.scopeId,
+        },
+      });
+    })
   );
 });
 

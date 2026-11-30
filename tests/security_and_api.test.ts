@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server";
 import { rateLimiter } from "../src/security/rateLimit";
+import { buildVapidAuthHeader, encryptWebPushPayload, getOrCreateVapidKeys } from "../src/security/webPush";
 import {
   E2EEEngine,
   deriveTokenKeys,
@@ -542,15 +543,20 @@ describe("Aegis E2EE Chat API & Cryptography", () => {
     expect(manifestRes.status).toBe(200);
     expect(manifestRes.headers.get("content-type")).toContain("application/manifest+json");
     const manifest: any = await manifestRes.json();
+    expect(manifest.id).toBe("/");
     expect(manifest.name).toBe("AMS Chat");
     expect(manifest.display).toBe("standalone");
     expect(manifest.theme_color).toBe("#123524");
+    expect(manifest.icons.some((i: any) => i.purpose === "any")).toBe(true);
+    expect(manifest.icons.some((i: any) => i.purpose === "maskable")).toBe(true);
+    expect(manifest.icons.some((i: any) => i.purpose === "any maskable")).toBe(false);
 
     const swRes = await fetch(`${baseUrl}/sw.js`);
     expect(swRes.status).toBe(200);
     expect(swRes.headers.get("content-type")).toContain("application/javascript");
     const swText = await swRes.text();
     expect(swText).toContain("notificationclick");
+    expect(swText).toContain('addEventListener("push"');
 
     expect((await fetch(`${baseUrl}/icons/icon-192.png`)).status).toBe(200);
     expect((await fetch(`${baseUrl}/icons/icon-512.png`)).status).toBe(200);
@@ -771,5 +777,123 @@ describe("Aegis E2EE Chat API & Cryptography", () => {
     const roomAsBob = await api(`/api/rooms/${roomId}`, { token: bob.sessionToken });
     expect(roomAsBob.json.room.ownerId).toBe(bob.user.id);
     expect(roomAsBob.json.room.myRole).toBe("owner");
+  });
+
+  test("Background Web Push VAPID keys, subscription validation, and RFC 8291 encryption", async () => {
+    const { createDecipheriv, createECDH, hkdfSync, randomBytes } = await import("node:crypto");
+    const alice = await registerUser("push_alice");
+
+    // Fetch persistent VAPID public key
+    const vapidRes = await api("/api/push/vapid-key", { token: alice.sessionToken });
+    expect(vapidRes.status).toBe(200);
+    expect(typeof vapidRes.json.publicKey).toBe("string");
+    expect(vapidRes.json.publicKey.length).toBeGreaterThan(80);
+
+    // SSRF / localhost push endpoint must be rejected
+    const ua = createECDH("prime256v1");
+    ua.generateKeys();
+    const p256dh = ua.getPublicKey().toString("base64url");
+    const auth = randomBytes(16).toString("base64url");
+
+    const ssrfRes = await api("/api/push/subscribe", {
+      method: "POST",
+      token: alice.sessionToken,
+      body: { endpoint: "https://127.0.0.1/push/123", keys: { p256dh, auth } },
+    });
+    expect(ssrfRes.status).toBe(400);
+
+    // Valid HTTPS push endpoint succeeds
+    const validEndpoint = "https://fcm.googleapis.com/fcm/send/example-token-123456";
+    const subRes = await api("/api/push/subscribe", {
+      method: "POST",
+      token: alice.sessionToken,
+      body: { endpoint: validEndpoint, keys: { p256dh, auth } },
+    });
+    expect(subRes.status).toBe(200);
+
+    // Verify RFC 8291 aes128gcm encryption + decryption round-trip & VAPID header
+    const vapid = getOrCreateVapidKeys(app.repo);
+    const vapidHeader = buildVapidAuthHeader(validEndpoint, vapid);
+    expect(vapidHeader.startsWith("vapid t=")).toBe(true);
+    expect(vapidHeader).toContain(`, k=${vapid.publicKeyB64Url}`);
+
+    const encrypted = encryptWebPushPayload(JSON.stringify({ title: "AMS Chat", body: "Ping" }), p256dh, auth);
+    const salt = encrypted.subarray(0, 16);
+    const idLen = encrypted.readUInt8(20);
+    expect(idLen).toBe(65);
+    const asPublic = encrypted.subarray(21, 21 + 65);
+    const ciphertextWithTag = encrypted.subarray(21 + 65);
+    const tag = ciphertextWithTag.subarray(ciphertextWithTag.length - 16);
+    const ciphertext = ciphertextWithTag.subarray(0, ciphertextWithTag.length - 16);
+
+    const ecdhSecret = ua.computeSecret(asPublic);
+    const keyInfo = Buffer.concat([Buffer.from("WebPush: info\x00"), ua.getPublicKey(), asPublic]);
+    const ikm = Buffer.from(hkdfSync("sha256", ecdhSecret, Buffer.from(auth, "base64url"), keyInfo, 32));
+    const cek = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\x00"), 16));
+    const nonce = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\x00"), 12));
+
+    const decipher = createDecipheriv("aes-128-gcm", cek, nonce);
+    decipher.setAuthTag(tag);
+    const decryptedPadded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    expect(decryptedPadded[decryptedPadded.length - 1]).toBe(0x02);
+    const parsed = JSON.parse(decryptedPadded.subarray(0, decryptedPadded.length - 1).toString("utf8"));
+    expect(parsed.title).toBe("AMS Chat");
+    expect(parsed.body).toBe("Ping");
+
+    // Unsubscribe cleans up
+    const unsubRes = await api("/api/push/unsubscribe", {
+      method: "POST",
+      token: alice.sessionToken,
+      body: { endpoint: validEndpoint },
+    });
+    expect(unsubRes.status).toBe(200);
+    expect(app.repo.listPushSubscriptionsForUsers([alice.user.id]).length).toBe(0);
+  });
+
+  test("Account deletion removes user, revokes sessions, cleans files, and transfers/deletes rooms", async () => {
+    const alice = await registerUser("del_alice");
+    const bob = await registerUser("del_bob");
+
+    // Alice creates two rooms: one shared with Bob, one solo
+    const sharedRoom = await api("/api/rooms", {
+      method: "POST",
+      token: alice.sessionToken,
+      body: { name: "Shared Room", isPublic: true },
+    });
+    const sharedId = sharedRoom.json.room.id;
+    await api(`/api/rooms/${sharedId}/join`, { method: "POST", token: bob.sessionToken, body: {} });
+
+    const soloRoom = await api("/api/rooms", {
+      method: "POST",
+      token: alice.sessionToken,
+      body: { name: "Solo Room", isPublic: false },
+    });
+    const soloId = soloRoom.json.room.id;
+
+    // Wrong nickname confirmation fails
+    const badDel = await api("/api/auth/account", {
+      method: "DELETE",
+      token: alice.sessionToken,
+      body: { confirmNickname: "wrong_name" },
+    });
+    expect(badDel.status).toBe(400);
+
+    // Correct confirmation deletes account
+    const delRes = await api("/api/auth/account", {
+      method: "DELETE",
+      token: alice.sessionToken,
+      body: { confirmNickname: "del_alice" },
+    });
+    expect(delRes.status).toBe(200);
+
+    // Session is gone
+    expect((await api("/api/auth/me", { token: alice.sessionToken })).status).toBe(401);
+    expect(app.repo.getUserById(alice.user.id)).toBeNull();
+
+    // Shared room transferred ownership to Bob, solo room deleted
+    const sharedDetails = await api(`/api/rooms/${sharedId}`, { token: bob.sessionToken });
+    expect(sharedDetails.status).toBe(200);
+    expect(sharedDetails.json.room.ownerId).toBe(bob.user.id);
+    expect(app.repo.getRoomById(soloId)).toBeNull();
   });
 });

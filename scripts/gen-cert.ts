@@ -5,8 +5,11 @@ import { join } from "node:path";
 const certsDir = join(process.cwd(), "certs");
 mkdirSync(certsDir, { recursive: true });
 
+const caCertPath = join(certsDir, "ca.pem");
+const caKeyPath = join(certsDir, "ca-key.pem");
 const certPath = join(certsDir, "cert.pem");
 const keyPath = join(certsDir, "key.pem");
+const csrPath = join(certsDir, "server.csr");
 
 // Collect local IPv4 addresses automatically
 const ips = new Set<string>(["127.0.0.1"]);
@@ -39,12 +42,36 @@ for (const d of dnsNames) sanEntries.push(`DNS.${idx++} = ${d}`);
 idx = 1;
 for (const ip of ips) sanEntries.push(`IP.${idx++} = ${ip}`);
 
-const opensslConfPath = join(certsDir, ".openssl.cnf");
-const opensslConf = `[req]
-default_bits = 2048
+const caConfPath = join(certsDir, ".ca.cnf");
+const serverConfPath = join(certsDir, ".server.cnf");
+
+writeFileSync(
+  caConfPath,
+  `[req]
 prompt = no
 default_md = sha256
-x509_extensions = v3_req
+x509_extensions = v3_ca
+distinguished_name = dn
+
+[dn]
+C = US
+O = AMS Chat
+CN = AMS Chat Local Root CA
+
+[v3_ca]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always,issuer
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, digitalSignature, cRLSign, keyCertSign
+`
+);
+
+writeFileSync(
+  serverConfPath,
+  `[req]
+prompt = no
+default_md = sha256
+req_extensions = v3_req
 distinguished_name = dn
 
 [dn]
@@ -54,47 +81,89 @@ CN = localhost
 
 [v3_req]
 basicConstraints = CA:FALSE
-keyUsage = digitalSignature, keyEncipherment
+keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = serverAuth
 subjectAltName = @alt_names
 
 [alt_names]
 ${sanEntries.join("\n")}
-`;
+`
+);
 
-writeFileSync(opensslConfPath, opensslConf);
+function runOpenSsl(args: string[]) {
+  const proc = Bun.spawnSync(["openssl", ...args], { stdout: "pipe", stderr: "pipe" });
+  if (proc.exitCode !== 0) {
+    throw new Error(new TextDecoder().decode(proc.stderr) || `openssl ${args[0]} failed`);
+  }
+}
 
-const proc = Bun.spawnSync(
-  [
-    "openssl",
+try {
+  // 1. Generate Local Root CA (if missing, or reuse existing CA so trusted devices stay trusted)
+  if (!existsSync(caCertPath) || !existsSync(caKeyPath)) {
+    runOpenSsl([
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-days",
+      "1825",
+      "-keyout",
+      caKeyPath,
+      "-out",
+      caCertPath,
+      "-config",
+      caConfPath,
+    ]);
+  }
+
+  // 2. Generate Server Key + CSR
+  runOpenSsl([
     "req",
-    "-x509",
     "-newkey",
     "ec",
     "-pkeyopt",
     "ec_paramgen_curve:prime256v1",
     "-nodes",
-    "-days",
-    "365",
     "-keyout",
     keyPath,
     "-out",
-    certPath,
+    csrPath,
     "-config",
-    opensslConfPath,
-  ],
-  { stdout: "pipe", stderr: "pipe" }
-);
+    serverConfPath,
+  ]);
 
-rmSync(opensslConfPath, { force: true });
-
-if (proc.exitCode !== 0) {
-  console.error("Failed to generate SSL certificate:", new TextDecoder().decode(proc.stderr));
-  process.exit(1);
+  // 3. Sign Server Cert with Local Root CA
+  runOpenSsl([
+    "x509",
+    "-req",
+    "-in",
+    csrPath,
+    "-CA",
+    caCertPath,
+    "-CAkey",
+    caKeyPath,
+    "-CAcreateserial",
+    "-out",
+    certPath,
+    "-days",
+    "365",
+    "-sha256",
+    "-extfile",
+    serverConfPath,
+    "-extensions",
+    "v3_req",
+  ]);
+} finally {
+  rmSync(caConfPath, { force: true });
+  rmSync(serverConfPath, { force: true });
+  rmSync(csrPath, { force: true });
 }
 
-console.log("Generated self-signed SSL certificate:");
-console.log("  Cert:", certPath);
-console.log("  Key: ", keyPath);
-console.log("  SANs:", [...dnsNames, ...ips].join(", "));
-console.log("  Exists:", existsSync(certPath) && existsSync(keyPath));
+console.log("Generated CA + signed SSL certificate:");
+console.log("  Root CA:", caCertPath, "(install as CA certificate on Android/Desktop to allow PWA install)");
+console.log("  Cert:   ", certPath);
+console.log("  Key:    ", keyPath);
+console.log("  SANs:   ", [...dnsNames, ...ips].join(", "));

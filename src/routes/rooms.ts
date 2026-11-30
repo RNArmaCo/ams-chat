@@ -1,6 +1,7 @@
 import type { Repo, RoomRow, UserRow } from "../db/queries";
 import { hashSecret, randomHex, sha256Hex, verifySecret } from "../security/crypto";
 import { rateLimiter } from "../security/rateLimit";
+import { dispatchWebPush } from "../security/webPush";
 import {
   parseJsonBody,
   validateBase64Field,
@@ -805,6 +806,28 @@ export async function handleRoomRoutes(
       };
 
       hub.broadcastRoom(roomId, { type: "room:message", message: payload });
+
+      const pushTargets = repo
+        .listRoomMembers(roomId)
+        .filter(
+          (m) =>
+            m.user_id !== user.id &&
+            !hub.isUserConnected(m.user_id) &&
+            !repo.isScopeMuted(m.user_id, "room", roomId) &&
+            !repo.isBlockedBetween(m.user_id, user.id)
+        )
+        .map((m) => m.user_id);
+
+      if (pushTargets.length > 0) {
+        void dispatchWebPush(repo, pushTargets, {
+          title: `${user.nickname} · #${room.name}`,
+          body: msgType === "file" ? "Sent an encrypted file" : "New end-to-end encrypted message",
+          scopeType: "room",
+          scopeId: roomId,
+          tag: `room:${roomId}`,
+        });
+      }
+
       return jsonResponse({ message: payload }, 201);
     }
 

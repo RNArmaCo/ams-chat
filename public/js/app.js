@@ -51,7 +51,6 @@ class ChatApp {
     this.unreadTitleCount = 0;
     this.audioCtx = null;
     this.swRegistration = null;
-    this.deferredInstallPrompt = null;
     this.pendingJoinRoomFp = new URLSearchParams(window.location.search).get("joinRoom");
 
     this.registerServiceWorker();
@@ -159,7 +158,6 @@ class ChatApp {
       this.closeMobilePanels();
       this.openPrivacySettingsModal();
     });
-    document.getElementById("install-pwa-btn").addEventListener("click", () => this.promptInstallPwa());
     document.getElementById("my-security-btn").addEventListener("click", () => this.openMyIdentityModal());
     document.getElementById("join-fp-btn").addEventListener("click", () => {
       this.closeMobilePanels();
@@ -183,18 +181,6 @@ class ChatApp {
     document.getElementById("sidebar-close-btn").addEventListener("click", () => this.closeMobilePanels());
     document.getElementById("drawer-close-btn").addEventListener("click", () => this.closeMobilePanels());
     document.getElementById("mobile-overlay").addEventListener("click", () => this.closeMobilePanels());
-
-    window.addEventListener("beforeinstallprompt", (e) => {
-      e.preventDefault();
-      this.deferredInstallPrompt = e;
-      document.getElementById("install-pwa-btn")?.classList.remove("hidden");
-    });
-
-    window.addEventListener("appinstalled", () => {
-      this.deferredInstallPrompt = null;
-      document.getElementById("install-pwa-btn")?.classList.add("hidden");
-      showToast("AMS Chat installed as an app", "success");
-    });
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -597,6 +583,10 @@ class ChatApp {
     ]);
     await this.openRoom("global");
     this.updateInfoDrawerVisibility();
+
+    if (this.notificationsEnabled && "Notification" in window && Notification.permission === "granted") {
+      void this.syncWebPushSubscription(true);
+    }
 
     if (this.pendingJoinRoomFp) {
       const fp = this.pendingJoinRoomFp;
@@ -1035,16 +1025,6 @@ class ChatApp {
       showToast(nextMuted ? "Channel muted" : "Channel unmuted", "info");
     } catch (err) {
       showToast(err.message || "Failed to update mute setting", "error");
-    }
-  }
-
-  async promptInstallPwa() {
-    if (!this.deferredInstallPrompt) return;
-    this.deferredInstallPrompt.prompt();
-    const choice = await this.deferredInstallPrompt.userChoice;
-    if (choice?.outcome === "accepted") {
-      this.deferredInstallPrompt = null;
-      document.getElementById("install-pwa-btn")?.classList.add("hidden");
     }
   }
 
@@ -1490,6 +1470,56 @@ class ChatApp {
     this.syncMobileOverlay();
   }
 
+  urlBase64ToUint8Array(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const rawData = atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i++) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  async syncWebPushSubscription(enable) {
+    try {
+      const reg =
+        this.swRegistration ||
+        (navigator.serviceWorker?.getRegistration ? await navigator.serviceWorker.getRegistration("/") : null);
+      if (!reg || !("pushManager" in reg)) return false;
+
+      const existing = await reg.pushManager.getSubscription();
+      if (!enable) {
+        if (existing) {
+          const endpoint = existing.endpoint;
+          await existing.unsubscribe().catch(() => {});
+          await this.api.post("/api/push/unsubscribe", { endpoint }).catch(() => {});
+        }
+        return true;
+      }
+
+      if ("Notification" in window && Notification.permission !== "granted") return false;
+      const { publicKey } = await this.api.get("/api/push/vapid-key");
+      const sub =
+        existing ||
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: this.urlBase64ToUint8Array(publicKey),
+        }));
+      const subJson = sub.toJSON();
+      if (subJson?.endpoint && subJson?.keys?.p256dh && subJson?.keys?.auth) {
+        await this.api.post("/api/push/subscribe", {
+          endpoint: subJson.endpoint,
+          keys: subJson.keys,
+        });
+        return true;
+      }
+    } catch (err) {
+      console.warn("Background Web Push setup skipped:", err?.message || err);
+    }
+    return false;
+  }
+
   async toggleNotifications() {
     if (!this.notificationsEnabled) {
       this.notificationsEnabled = true;
@@ -1498,7 +1528,13 @@ class ChatApp {
         try {
           const perm = await Notification.requestPermission();
           if (perm === "granted") {
-            showToast("Desktop & mobile notifications enabled", "success");
+            const pushOk = await this.syncWebPushSubscription(true);
+            showToast(
+              pushOk
+                ? "Background push & mobile notifications enabled (works even when closed)"
+                : "Desktop & mobile notifications enabled",
+              "success"
+            );
           } else {
             showToast("Sound & tab notifications enabled (browser popups blocked)", "info");
           }
@@ -1508,12 +1544,19 @@ class ChatApp {
       } else if ("Notification" in window && Notification.permission === "denied") {
         showToast("Sound & tab alerts enabled (enable browser permission for popups)", "info");
       } else {
-        showToast("Notifications enabled", "success");
+        const pushOk = await this.syncWebPushSubscription(true);
+        showToast(
+          pushOk
+            ? "Background push & mobile notifications enabled (works even when closed)"
+            : "Notifications enabled",
+          "success"
+        );
       }
       this.playPingSound();
     } else {
       this.notificationsEnabled = false;
       localStorage.setItem(NOTIF_PREF_KEY, "0");
+      await this.syncWebPushSubscription(false);
       showToast("Notifications muted", "info");
     }
     this.updateNotifButton();
@@ -2384,6 +2427,43 @@ class ChatApp {
       }
     }
 
+    const deleteInput = el("input", {
+      class: "input",
+      type: "text",
+      placeholder: `Type "${this.user.nickname}" to confirm`,
+      autocomplete: "off",
+    });
+    const deleteBtn = el(
+      "button",
+      {
+        type: "button",
+        class: "btn btn-sm btn-danger",
+        onClick: async () => {
+          const typed = deleteInput.value.trim();
+          if (typed !== this.user?.nickname) {
+            deleteInput.focus();
+            showToast(`Type your exact nickname "${this.user?.nickname}" to confirm deletion`, "error");
+            return;
+          }
+          deleteBtn.disabled = true;
+          await this.deleteMyAccount(typed, deleteBtn);
+        },
+      },
+      icon("fa-solid fa-trash-can"),
+      el("span", { text: " Permanently Delete Account" })
+    );
+
+    const dangerZone = el(
+      "div",
+      { class: "danger-zone" },
+      el("h4", {}, icon("fa-solid fa-triangle-exclamation"), el("span", { text: " Delete Account" })),
+      el("p", {
+        text: "Permanently deletes your anonymous identity, sessions, push subscriptions, DMs, and uploaded files. Custom rooms with other members transfer ownership.",
+      }),
+      deleteInput,
+      deleteBtn
+    );
+
     const form = el(
       "form",
       {
@@ -2444,6 +2524,7 @@ class ChatApp {
         )
       ),
       blockedBox,
+      dangerZone,
       el(
         "div",
         { class: "modal-actions" },
@@ -2451,7 +2532,38 @@ class ChatApp {
         el("button", { type: "submit", class: "btn btn-primary", text: "Save Privacy Settings" })
       )
     );
-    this.openModal("Personal Privacy & Blocking", form);
+    this.openModal("Personal Privacy & Account", form);
+  }
+
+  async deleteMyAccount(confirmNickname, btn = null) {
+    try {
+      await Promise.race([
+        this.syncWebPushSubscription(false),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+      await this.api.request("/api/auth/account", {
+        method: "DELETE",
+        body: JSON.stringify({ confirmNickname }),
+      });
+      this.closeModal();
+      this.ws.disconnect();
+      sessionStorage.removeItem(SESSION_KEY);
+      this.api.setToken(null);
+      this.user = null;
+      this.anonymousToken = null;
+      this.e2ee = null;
+      this.activeScope = null;
+      this.rooms = [];
+      this.dmThreads = [];
+      for (const url of this.decryptedBlobUrls.values()) URL.revokeObjectURL(url);
+      this.decryptedBlobUrls.clear();
+      document.getElementById("app-shell").classList.add("hidden");
+      document.getElementById("auth-screen").classList.remove("hidden");
+      showToast("Your account has been permanently deleted", "info");
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      showToast(err.message || "Failed to delete account", "error");
+    }
   }
 
   openKickModal(roomId, member) {

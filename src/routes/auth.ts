@@ -1,7 +1,10 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { CONFIG } from "../config";
 import { toPublicUser, toSelfUser, type Repo } from "../db/queries";
 import { hashSecret, randomBase64Url, sha256Hex, verifySecret } from "../security/crypto";
 import { getClientIp, rateLimiter } from "../security/rateLimit";
+import { getOrCreateVapidKeys, isValidPushEndpoint } from "../security/webPush";
 import {
   parseJsonBody,
   validateAuthProof,
@@ -278,6 +281,102 @@ export async function handleAuthRoutes(
         ok: true,
         mutedScopes: repo.listMutedScopes(auth.user.id),
       });
+    }
+
+    if (path === "/api/push/vapid-key" && req.method === "GET") {
+      const auth = authenticateRequest(req, repo);
+      if (!auth) return errorResponse("Unauthorized", 401);
+      const vapid = getOrCreateVapidKeys(repo);
+      return jsonResponse({ publicKey: vapid.publicKeyB64Url });
+    }
+
+    if (path === "/api/push/subscribe" && req.method === "POST") {
+      const auth = authenticateRequest(req, repo);
+      if (!auth) return errorResponse("Unauthorized", 401);
+      const body = await parseJsonBody(req);
+      const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+      const keys = body.keys && typeof body.keys === "object" ? (body.keys as Record<string, unknown>) : null;
+      const p256dh = typeof keys?.p256dh === "string" ? keys.p256dh.trim() : "";
+      const authKey = typeof keys?.auth === "string" ? keys.auth.trim() : "";
+
+      if (!isValidPushEndpoint(endpoint)) {
+        return errorResponse("Invalid Web Push endpoint URL", 400);
+      }
+      if (!/^[A-Za-z0-9_-]{80,120}$/.test(p256dh) || !/^[A-Za-z0-9_-]{16,40}$/.test(authKey)) {
+        return errorResponse("Invalid Web Push subscription keys", 400);
+      }
+
+      repo.upsertPushSubscription({
+        id: crypto.randomUUID(),
+        userId: auth.user.id,
+        endpoint,
+        p256dh,
+        auth: authKey,
+      });
+      return jsonResponse({ ok: true });
+    }
+
+    if (path === "/api/push/unsubscribe" && req.method === "POST") {
+      const auth = authenticateRequest(req, repo);
+      if (!auth) return errorResponse("Unauthorized", 401);
+      const body = await parseJsonBody(req);
+      const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+      if (!endpoint) return errorResponse("Endpoint is required", 400);
+      repo.deletePushSubscription(auth.user.id, endpoint);
+      return jsonResponse({ ok: true });
+    }
+
+    if (
+      (path === "/api/auth/account" && req.method === "DELETE") ||
+      (path === "/api/auth/delete-account" && req.method === "POST")
+    ) {
+      const auth = authenticateRequest(req, repo);
+      if (!auth) return errorResponse("Unauthorized", 401);
+      const body = await parseJsonBody(req);
+      const confirmNickname = typeof body.confirmNickname === "string" ? body.confirmNickname.trim() : "";
+      if (confirmNickname !== auth.user.nickname) {
+        return errorResponse("Nickname confirmation does not match", 400);
+      }
+
+      const deletedUser = auth.user;
+      const { affectedRotatingRoomIds, fileStorageNames } = repo.deleteUserAccount(
+        deletedUser.id,
+        deletedUser.nickname
+      );
+
+      for (const name of fileStorageNames) {
+        try {
+          rmSync(join(CONFIG.UPLOADS_DIR, name), { force: true });
+        } catch {}
+      }
+
+      hub.disconnectUser(deletedUser.id);
+
+      for (const roomId of affectedRotatingRoomIds) {
+        const roomRow = repo.getRoomById(roomId);
+        if (!roomRow) continue;
+        const members = repo.listRoomMembers(roomId).map((m) => ({
+          userId: m.user_id,
+          nickname: m.nickname,
+          role: m.role,
+          ecdhPubJwk: JSON.parse(m.ecdh_pub_jwk),
+          ecdsaPubJwk: JSON.parse(m.ecdsa_pub_jwk),
+          keyFingerprint: m.key_fingerprint,
+        }));
+        const leaderUserId = hub.selectRotationLeader(roomId);
+        hub.broadcastRoom(roomId, {
+          type: "room:rotation_needed",
+          roomId,
+          trigger: "member_left",
+          actorUserId: deletedUser.id,
+          actorNickname: deletedUser.nickname,
+          currentEpoch: roomRow.current_epoch,
+          leaderUserId,
+          members,
+        });
+      }
+
+      return jsonResponse({ ok: true });
     }
 
     if (path === "/api/users" && req.method === "GET") {
